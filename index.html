@@ -28,7 +28,6 @@
     button.success { background: var(--success); }
     button.danger { background: var(--danger); }
     button.secondary { background: #475569; }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
     .status { font-size: 0.9rem; color: var(--muted); margin-top: 8px; }
     .med-item { display: flex; justify-content: space-between; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-top: 8px; gap: 12px; }
     .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
@@ -44,19 +43,9 @@
 
   <main class="container">
     <section class="card">
-      <h3>1. Supabase Bağlantı Ayarları</h3>
+      <h3>1. Hasta Sorgula / Oluştur</h3>
       <div class="row">
-        <input id="sbUrl" placeholder="Supabase Project URL (https://xxx.supabase.co)" />
-        <input id="sbKey" placeholder="Supabase anon public key" />
-        <button onclick="saveConfig()">Kaydet</button>
-      </div>
-      <div class="status" id="cfgStatus"></div>
-    </section>
-
-    <section class="card">
-      <h3>2. Hasta Sorgula / Oluştur</h3>
-      <div class="row">
-        <input id="tcNo" placeholder="TC Kimlik No" />
+        <input id="tcNo" placeholder="TC Kimlik No (örn: 12345678901)" />
         <input id="patientName" placeholder="Hasta Adı Soyadı" />
         <button onclick="loadPatient()">Hastayı Getir</button>
       </div>
@@ -64,7 +53,7 @@
     </section>
 
     <section class="card">
-      <h3>3. İlaç Ekle</h3>
+      <h3>2. İlaç Ekle</h3>
       <div class="row">
         <input id="medName" placeholder="İlaç Adı" />
         <input id="medDose" placeholder="Doz (örn: 1x1)" />
@@ -75,7 +64,7 @@
 
     <section class="card">
       <div class="row" style="justify-content: space-between;">
-        <h3 style="margin:0;">4. İlaç Listesi</h3>
+        <h3 style="margin:0;">3. İlaç Listesi</h3>
         <button class="secondary" onclick="loadPatient()">Yenile</button>
       </div>
       <div id="medList" style="margin-top: 12px;">Henüz hasta seçilmedi.</div>
@@ -83,56 +72,23 @@
   </main>
 
   <script>
-    const sbUrlInput = document.getElementById('sbUrl');
-    const sbKeyInput = document.getElementById('sbKey');
-    sbUrlInput.value = localStorage.getItem('takip360_sb_url') || '';
-    sbKeyInput.value = localStorage.getItem('takip360_sb_key') || '';
-
     let currentMedicines = [];
 
-    function saveConfig() {
-      localStorage.setItem('takip360_sb_url', sbUrlInput.value.trim().replace(/\/$/, ''));
-      localStorage.setItem('takip360_sb_key', sbKeyInput.value.trim());
-      document.getElementById('cfgStatus').textContent = 'Ayarlar tarayıcıya kaydedildi.';
-    }
-
-    function getHeaders() {
-      const key = localStorage.getItem('takip360_sb_key') || sbKeyInput.value.trim();
-      return {
-        'apikey': key,
-        'Authorization': 'Bearer ' + key,
-        'Content-Type': 'application/json',
-        'Prefer': 'return=representation'
-      };
-    }
-
-    function getBaseUrl() {
-      return (localStorage.getItem('takip360_sb_url') || sbUrlInput.value.trim()).replace(/\/$/, '');
-    }
-
     async function loadPatient() {
-      const base = getBaseUrl();
       const tc = document.getElementById('tcNo').value.trim();
-      if (!base || !tc) {
-        document.getElementById('patientStatus').textContent = 'Lütfen Supabase URL ve TC No girin.';
+      if (!tc) {
+        document.getElementById('patientStatus').textContent = 'Lütfen TC No girin.';
         return;
       }
       document.getElementById('connStatus').textContent = 'Yükleniyor...';
       try {
-        const res = await fetch(`${base}/rest/v1/patients?tc_no=eq.${encodeURIComponent(tc)}&select=*`, {
-          headers: getHeaders()
-        });
-        const rows = await res.json();
-        if (Array.isArray(rows) && rows.length > 0) {
-          const row = rows[0];
-          document.getElementById('patientName').value = row.patient_name || '';
-          const parsed = JSON.parse(row.data_json || '{"ilaclar":[]}');
-          currentMedicines = parsed.ilaclar || [];
-          document.getElementById('patientStatus').textContent = `Hasta bulundu: ${row.patient_name || tc}`;
-        } else {
-          currentMedicines = [];
-          document.getElementById('patientStatus').textContent = 'Yeni hasta kaydı (ilaç ekleyince oluşturulur).';
-        }
+        const res = await fetch(`/api/patient?tcNo=${encodeURIComponent(tc)}`);
+        const data = await res.json();
+        if (data.hastaAdi) document.getElementById('patientName').value = data.hastaAdi;
+        currentMedicines = data.ilaclar || [];
+        document.getElementById('patientStatus').textContent = currentMedicines.length
+          ? `Hasta yüklendi (${currentMedicines.length} ilaç).`
+          : 'Yeni hasta kaydı (ilaç ekleyince oluşturulur).';
         renderMedicines();
         document.getElementById('connStatus').textContent = 'Bağlı';
       } catch (e) {
@@ -142,35 +98,15 @@
     }
 
     async function savePatient() {
-      const base = getBaseUrl();
       const tc = document.getElementById('tcNo').value.trim();
       const name = document.getElementById('patientName').value.trim();
-      if (!base || !tc) return;
+      if (!tc) return;
 
-      const payload = {
-        tc_no: tc,
-        patient_name: name,
-        data_json: JSON.stringify({ tcNo: tc, hastaAdi: name, ilaclar: currentMedicines })
-      };
-
-      const check = await fetch(`${base}/rest/v1/patients?tc_no=eq.${encodeURIComponent(tc)}&select=id`, {
-        headers: getHeaders()
+      await fetch('/api/patient', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tcNo: tc, hastaAdi: name, ilaclar: currentMedicines })
       });
-      const existing = await check.json();
-
-      if (Array.isArray(existing) && existing.length > 0) {
-        await fetch(`${base}/rest/v1/patients?tc_no=eq.${encodeURIComponent(tc)}`, {
-          method: 'PATCH',
-          headers: getHeaders(),
-          body: JSON.stringify(payload)
-        });
-      } else {
-        await fetch(`${base}/rest/v1/patients`, {
-          method: 'POST',
-          headers: getHeaders(),
-          body: JSON.stringify(payload)
-        });
-      }
       renderMedicines();
     }
 
