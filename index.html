@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Takip360 - Hasta & İlaç Takip Paneli</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --primary: #0d6efd;
+      --success: #198754;
+      --danger: #dc3545;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header { background: var(--primary); color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    .container { max-width: 900px; margin: 24px auto; padding: 0 16px; display: grid; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input, button { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); font-size: 0.95rem; }
+    input { flex: 1; min-width: 160px; }
+    button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button.success { background: var(--success); }
+    button.danger { background: var(--danger); }
+    button.secondary { background: #475569; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status { font-size: 0.9rem; color: var(--muted); margin-top: 8px; }
+    .med-item { display: flex; justify-content: space-between; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-top: 8px; gap: 12px; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+    .badge.ok { background: #dcfce7; color: #166534; }
+    .badge.wait { background: #fef9c3; color: #854d0e; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Takip360 Web Paneli</h1>
+    <span id="connStatus">Hazır</span>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h3>1. Supabase Bağlantı Ayarları</h3>
+      <div class="row">
+        <input id="sbUrl" placeholder="Supabase Project URL (https://xxx.supabase.co)" />
+        <input id="sbKey" placeholder="Supabase anon public key" />
+        <button onclick="saveConfig()">Kaydet</button>
+      </div>
+      <div class="status" id="cfgStatus"></div>
+    </section>
+
+    <section class="card">
+      <h3>2. Hasta Sorgula / Oluştur</h3>
+      <div class="row">
+        <input id="tcNo" placeholder="TC Kimlik No" />
+        <input id="patientName" placeholder="Hasta Adı Soyadı" />
+        <button onclick="loadPatient()">Hastayı Getir</button>
+      </div>
+      <div class="status" id="patientStatus"></div>
+    </section>
+
+    <section class="card">
+      <h3>3. İlaç Ekle</h3>
+      <div class="row">
+        <input id="medName" placeholder="İlaç Adı" />
+        <input id="medDose" placeholder="Doz (örn: 1x1)" />
+        <input id="medTime" placeholder="Saat (örn: 09:00)" />
+        <button class="success" onclick="addMedicine()">Ekle ve Kaydet</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content: space-between;">
+        <h3 style="margin:0;">4. İlaç Listesi</h3>
+        <button class="secondary" onclick="loadPatient()">Yenile</button>
+      </div>
+      <div id="medList" style="margin-top: 12px;">Henüz hasta seçilmedi.</div>
+    </section>
+  </main>
+
+  <script>
+    const sbUrlInput = document.getElementById('sbUrl');
+    const sbKeyInput = document.getElementById('sbKey');
+    sbUrlInput.value = localStorage.getItem('takip360_sb_url') || '';
+    sbKeyInput.value = localStorage.getItem('takip360_sb_key') || '';
+
+    let currentMedicines = [];
+
+    function saveConfig() {
+      localStorage.setItem('takip360_sb_url', sbUrlInput.value.trim().replace(/\/$/, ''));
+      localStorage.setItem('takip360_sb_key', sbKeyInput.value.trim());
+      document.getElementById('cfgStatus').textContent = 'Ayarlar tarayıcıya kaydedildi.';
+    }
+
+    function getHeaders() {
+      const key = localStorage.getItem('takip360_sb_key') || sbKeyInput.value.trim();
+      return {
+        'apikey': key,
+        'Authorization': 'Bearer ' + key,
+        'Content-Type': 'application/json',
+        'Prefer': 'return=representation'
+      };
+    }
+
+    function getBaseUrl() {
+      return (localStorage.getItem('takip360_sb_url') || sbUrlInput.value.trim()).replace(/\/$/, '');
+    }
+
+    async function loadPatient() {
+      const base = getBaseUrl();
+      const tc = document.getElementById('tcNo').value.trim();
+      if (!base || !tc) {
+        document.getElementById('patientStatus').textContent = 'Lütfen Supabase URL ve TC No girin.';
+        return;
+      }
+      document.getElementById('connStatus').textContent = 'Yükleniyor...';
+      try {
+        const res = await fetch(`${base}/rest/v1/patients?tc_no=eq.${encodeURIComponent(tc)}&select=*`, {
+          headers: getHeaders()
+        });
+        const rows = await res.json();
+        if (Array.isArray(rows) && rows.length > 0) {
+          const row = rows[0];
+          document.getElementById('patientName').value = row.patient_name || '';
+          const parsed = JSON.parse(row.data_json || '{"ilaclar":[]}');
+          currentMedicines = parsed.ilaclar || [];
+          document.getElementById('patientStatus').textContent = `Hasta bulundu: ${row.patient_name || tc}`;
+        } else {
+          currentMedicines = [];
+          document.getElementById('patientStatus').textContent = 'Yeni hasta kaydı (ilaç ekleyince oluşturulur).';
+        }
+        renderMedicines();
+        document.getElementById('connStatus').textContent = 'Bağlı';
+      } catch (e) {
+        document.getElementById('connStatus').textContent = 'Hata';
+        document.getElementById('patientStatus').textContent = 'Bağlantı hatası: ' + e.message;
+      }
+    }
+
+    async function savePatient() {
+      const base = getBaseUrl();
+      const tc = document.getElementById('tcNo').value.trim();
+      const name = document.getElementById('patientName').value.trim();
+      if (!base || !tc) return;
+
+      const payload = {
+        tc_no: tc,
+        patient_name: name,
+        data_json: JSON.stringify({ tcNo: tc, hastaAdi: name, ilaclar: currentMedicines })
+      };
+
+      const check = await fetch(`${base}/rest/v1/patients?tc_no=eq.${encodeURIComponent(tc)}&select=id`, {
+        headers: getHeaders()
+      });
+      const existing = await check.json();
+
+      if (Array.isArray(existing) && existing.length > 0) {
+        await fetch(`${base}/rest/v1/patients?tc_no=eq.${encodeURIComponent(tc)}`, {
+          method: 'PATCH',
+          headers: getHeaders(),
+          body: JSON.stringify(payload)
+        });
+      } else {
+        await fetch(`${base}/rest/v1/patients`, {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify(payload)
+        });
+      }
+      renderMedicines();
+    }
+
+    async function addMedicine() {
+      const ilacAdi = document.getElementById('medName').value.trim();
+      const doz = document.getElementById('medDose').value.trim();
+      const saat = document.getElementById('medTime').value.trim();
+      if (!ilacAdi) return;
+      currentMedicines.push({
+        id: crypto.randomUUID(),
+        ilacAdi,
+        doz,
+        saat,
+        alindi: false,
+        alindiZamani: 0
+      });
+      document.getElementById('medName').value = '';
+      document.getElementById('medDose').value = '';
+      document.getElementById('medTime').value = '';
+      await savePatient();
+    }
+
+    async function toggleTaken(id) {
+      currentMedicines = currentMedicines.map(m =>
+        m.id === id ? { ...m, alindi: !m.alindi, alindiZamani: !m.alindi ? Date.now() : 0 } : m
+      );
+      await savePatient();
+    }
+
+    async function deleteMed(id) {
+      currentMedicines = currentMedicines.filter(m => m.id !== id);
+      await savePatient();
+    }
+
+    function renderMedicines() {
+      const container = document.getElementById('medList');
+      if (!currentMedicines.length) {
+        container.innerHTML = 'Kayıtlı ilaç yok.';
+        return;
+      }
+      container.innerHTML = currentMedicines.map(m => `
+        <div class="med-item">
+          <div>
+            <strong>${m.ilacAdi}</strong> — ${m.doz || '-'} (${m.saat || '-'})
+            <span class="badge ${m.alindi ? 'ok' : 'wait'}">${m.alindi ? 'Alındı' : 'Bekliyor'}</span>
+          </div>
+          <div class="row">
+            <button class="success" onclick="toggleTaken('${m.id}')">${m.alindi ? 'Geri Al' : 'Alındı'}</button>
+            <button class="danger" onclick="deleteMed('${m.id}')">Sil</button>
+          </div>
+        </div>
+      `).join('');
+    }
+  </script>
+</body>
+</html>
