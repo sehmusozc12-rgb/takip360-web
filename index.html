@@ -63,14 +63,15 @@
 
   <script>
     let currentMedicines = [];
+    let pollTimer = null;
 
-    async function loadPatient() {
+    async function loadPatient(silent = false) {
       const tc = document.getElementById('tcNo').value.trim();
       if (!tc) {
-        document.getElementById('patientStatus').textContent = 'Lütfen TC No girin.';
+        if (!silent) document.getElementById('patientStatus').textContent = 'Lütfen TC No girin.';
         return;
       }
-      document.getElementById('connStatus').textContent = 'Yükleniyor...';
+      if (!silent) document.getElementById('connStatus').textContent = 'Yükleniyor...';
       try {
         const res = await fetch(`/api/patient?tcNo=${encodeURIComponent(tc)}`);
         const data = await res.json();
@@ -81,9 +82,12 @@
           : 'Yeni hasta kaydı (ilaç ekleyince oluşturulur).';
         renderMedicines();
         document.getElementById('connStatus').textContent = 'Bağlı';
+        if (!pollTimer) {
+          pollTimer = setInterval(() => loadPatient(true), 3000);
+        }
       } catch (e) {
         document.getElementById('connStatus').textContent = 'Hata';
-        document.getElementById('patientStatus').textContent = 'Bağlantı hatası: ' + e.message;
+        if (!silent) document.getElementById('patientStatus').textContent = 'Bağlantı hatası: ' + e.message;
       }
     }
 
